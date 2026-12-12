@@ -1,0 +1,32 @@
+name: Build PcMonitorWallpaper
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build PcMonitorWallpaper.exe
+        shell: cmd
+        run: build.bat
+
+      - name: Run CLI self-test
+        shell: pwsh
+        run: .\PcMonitorWallpaper.exe --self-test
+
+      - name: Upload built executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PcMonitorWallpaper
+          path: |
+            PcMonitorWallpaper.exe
+            preview.jpg
+            project.json

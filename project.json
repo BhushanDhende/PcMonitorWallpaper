@@ -1,0 +1,15 @@
+{
+  "contentrating": "Everyone",
+  "description": "Live PC hardware monitoring wallpaper powered by MSI Afterburner and RivaTuner (RTSS) shared memory.",
+  "file": "PcMonitorWallpaper.exe",
+  "general": {
+    "properties": {}
+  },
+  "preview": "preview.jpg",
+  "tags": [
+    "Technology"
+  ],
+  "title": "PC Monitoring (MSI Afterburner + RTSS)",
+  "type": "application",
+  "version": 1
+}

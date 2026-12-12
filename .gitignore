@@ -1,0 +1,17 @@
+# User-local runtime settings & temporary files
+settings.ini
+*.tmp
+.write_test.tmp
+
+# Build / IDE artifacts
+bin/
+obj/
+.vs/
+*.pdb
+*.user
+*.suo
+
+# OS / Editor files
+Thumbs.db
+Desktop.ini
+.DS_Store
