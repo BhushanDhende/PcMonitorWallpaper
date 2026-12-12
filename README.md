@@ -11,6 +11,9 @@ A lightweight, zero-`localhost` Windows desktop hardware monitoring overlay powe
   1. **Round Gauges (Rings):** Animated double-ring circular gauges with progress arcs.
   2. **Minimal Lines:** Clean borderless labels and values with thin horizontal progress bars and live history sparklines.
   3. **Black Pill (Numbers Only):** Compact rounded black capsule (`CPU`, `GPU`, `FPS`, `RAM`) with color-coded group labels and crisp white numbers.
+- **Auto-Pause When Apps Are Open (Desktop-Only Mode):**
+  - Automatically pauses telemetry polling and ring animations (`~0%` CPU) whenever any non-minimized window is open, and immediately resumes when all windows are minimized.
+  - Configurable from the menu (**Auto-Pause Behavior**: `Pause When Any Window Is Open`, `Pause Only In Fullscreen / Maximized`, or `Always Active`).
 - **Optimized for Low-End PCs:**
   - Persistent top-down GDI DIB section (`CreateDIBSection`) with zero per-frame bitmap churn.
   - Tight bounding-box layered window sizing (`UpdateLayeredWindow` + `HWND_BOTTOM`) so only your widgets are drawn and empty space is 100% click-through.

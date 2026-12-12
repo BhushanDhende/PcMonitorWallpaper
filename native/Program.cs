@@ -48,6 +48,12 @@ namespace PcMonitorWallpaper
             Console.WriteLine("GPU Power: " + (snap.GpuPower.HasValue ? snap.GpuPower.Value.ToString("0.0", CultureInfo.InvariantCulture) + " W" : "N/A"));
             Console.WriteLine("VRAM: " + (snap.VramUsedGb.HasValue ? snap.VramUsedGb.Value.ToString("0.00", CultureInfo.InvariantCulture) : "N/A") + " / " + (snap.VramTotalGb.HasValue ? snap.VramTotalGb.Value.ToString("0.0", CultureInfo.InvariantCulture) + " GB" : "N/A"));
             Console.WriteLine("RAM Used: " + (snap.RamUsedGb.HasValue ? snap.RamUsedGb.Value.ToString("0.00", CultureInfo.InvariantCulture) + " GB" : "N/A"));
+
+            DesktopVisibilityDetector detector = new DesktopVisibilityDetector();
+            System.Drawing.Rectangle scr = Screen.PrimaryScreen.Bounds;
+            string blocker;
+            bool blocked = detector.HasBlockingWindow(IntPtr.Zero, scr.X, scr.Y, scr.Width, scr.Height, false, out blocker);
+            Console.WriteLine("Desktop clear (no open windows): " + (!blocked) + (blocked ? " (open window: " + blocker + ")" : ""));
             return 0;
         }
     }

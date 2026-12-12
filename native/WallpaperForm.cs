@@ -48,9 +48,11 @@ namespace PcMonitorWallpaper
 
         private readonly AfterburnerReader afterburner;
         private readonly RtssReader rtss;
+        private readonly DesktopVisibilityDetector visibilityDetector;
         private readonly AppSettings settings;
         private readonly Timer telemetryTimer;
         private readonly Timer animationTimer;
+        private readonly Timer visibilityTimer;
         private readonly Dictionary<string, SparklineBuffer> ratioHistory;
         private readonly TelemetrySnapshot latestSnapshot;
         private readonly StringBuilder signatureBuilder;
@@ -72,6 +74,7 @@ namespace PcMonitorWallpaper
         private float ringAngleDeg;
         private string lastTelemetrySignature = string.Empty;
         private bool dirtyRender = true;
+        private bool isPaused;
 
         // Persistent GDI DIB section for zero-allocation UpdateLayeredWindow blits
         private IntPtr dibScreenDc;
@@ -106,6 +109,7 @@ namespace PcMonitorWallpaper
         {
             this.afterburner = new AfterburnerReader();
             this.rtss = new RtssReader();
+            this.visibilityDetector = new DesktopVisibilityDetector();
             this.latestSnapshot = new TelemetrySnapshot();
             this.ratioHistory = new Dictionary<string, SparklineBuffer>(12);
             this.signatureBuilder = new StringBuilder(128);
@@ -154,6 +158,11 @@ namespace PcMonitorWallpaper
             this.animationTimer.Tick += OnAnimationTick;
             SyncAnimationTimer();
 
+            this.visibilityTimer = new Timer();
+            this.visibilityTimer.Interval = 400;
+            this.visibilityTimer.Tick += OnVisibilityTick;
+            SyncVisibilityTimer();
+
             PollTelemetry(true);
         }
 
@@ -182,6 +191,7 @@ namespace PcMonitorWallpaper
             SendToDesktopBottom();
             this.dirtyRender = true;
             RenderLayeredFrame();
+            UpdatePauseState();
         }
 
         protected override void WndProc(ref Message m)
@@ -213,7 +223,7 @@ namespace PcMonitorWallpaper
             {
                 return;
             }
-            bool shouldAnimate = this.settings.AnimateRings && this.settings.Style == DisplayStyle.Round;
+            bool shouldAnimate = !this.isPaused && this.settings.AnimateRings && this.settings.Style == DisplayStyle.Round;
             if (shouldAnimate && !this.animationTimer.Enabled)
             {
                 this.animationTimer.Start();
@@ -221,6 +231,88 @@ namespace PcMonitorWallpaper
             else if (!shouldAnimate && this.animationTimer.Enabled)
             {
                 this.animationTimer.Stop();
+            }
+        }
+
+        private void SyncVisibilityTimer()
+        {
+            if (this.visibilityTimer == null)
+            {
+                return;
+            }
+            bool shouldMonitor = this.settings.PauseBehavior != PauseMode.AlwaysActive;
+            if (shouldMonitor && !this.visibilityTimer.Enabled)
+            {
+                this.visibilityTimer.Start();
+            }
+            else if (!shouldMonitor && this.visibilityTimer.Enabled)
+            {
+                this.visibilityTimer.Stop();
+                if (this.isPaused)
+                {
+                    SetPausedState(false);
+                }
+            }
+        }
+
+        private void OnVisibilityTick(object sender, EventArgs e)
+        {
+            UpdatePauseState();
+        }
+
+        private void UpdatePauseState()
+        {
+            if (!this.IsHandleCreated || this.IsDisposed)
+            {
+                return;
+            }
+            if (this.settings.PauseBehavior == PauseMode.AlwaysActive)
+            {
+                if (this.isPaused) SetPausedState(false);
+                return;
+            }
+            if (this.menuOpen || this.activeGauge != null || this.draggingPill)
+            {
+                return;
+            }
+
+            Rectangle screen = Screen.PrimaryScreen.Bounds;
+            bool fullscreenOnly = (this.settings.PauseBehavior == PauseMode.PauseFullscreen);
+            bool hasBlocking = this.visibilityDetector.HasBlockingWindowFast(
+                this.Handle, screen.X, screen.Y, screen.Width, screen.Height, fullscreenOnly);
+
+            if (hasBlocking != this.isPaused)
+            {
+                SetPausedState(hasBlocking);
+            }
+        }
+
+        private void SetPausedState(bool pause)
+        {
+            this.isPaused = pause;
+            if (pause)
+            {
+                this.telemetryTimer.Stop();
+                SyncAnimationTimer();
+                Win32Native.ShowWindow(this.Handle, Win32Native.SW_HIDE);
+                if (this.trayIcon != null)
+                {
+                    this.trayIcon.Text = "PC Monitoring (Paused - window open)";
+                }
+            }
+            else
+            {
+                Win32Native.ShowWindow(this.Handle, Win32Native.SW_SHOWNA);
+                SendToDesktopBottom();
+                this.telemetryTimer.Start();
+                SyncAnimationTimer();
+                PollTelemetry(true);
+                this.dirtyRender = true;
+                RenderLayeredFrame();
+                if (this.trayIcon != null)
+                {
+                    this.trayIcon.Text = "PC Monitoring (Active)";
+                }
             }
         }
 
@@ -272,6 +364,7 @@ namespace PcMonitorWallpaper
             {
                 if (this.telemetryTimer != null) this.telemetryTimer.Dispose();
                 if (this.animationTimer != null) this.animationTimer.Dispose();
+                if (this.visibilityTimer != null) this.visibilityTimer.Dispose();
                 if (this.trayIcon != null)
                 {
                     this.trayIcon.Visible = false;
@@ -1659,6 +1752,12 @@ namespace PcMonitorWallpaper
             AddStyleOption(styleMenu, "Black Pill (Numbers Only)", DisplayStyle.BlackPill);
             menu.Items.Add(styleMenu);
 
+            ToolStripMenuItem pauseMenu = new ToolStripMenuItem("Auto-Pause Behavior");
+            AddPauseOption(pauseMenu, "Pause When Any Window Is Open (Desktop Only)", PauseMode.PauseAnyWindow);
+            AddPauseOption(pauseMenu, "Pause Only In Fullscreen / Maximized", PauseMode.PauseFullscreen);
+            AddPauseOption(pauseMenu, "Always Active (Never Pause)", PauseMode.AlwaysActive);
+            menu.Items.Add(pauseMenu);
+
             ToolStripMenuItem transparentItem = new ToolStripMenuItem("Transparent Over Wallpaper");
             transparentItem.Checked = this.settings.TransparentMode;
             transparentItem.Click += delegate
@@ -1852,6 +1951,26 @@ namespace PcMonitorWallpaper
             {
                 items[i].Checked = this.settings.Gauges[i].Visible;
             }
+        }
+
+        private void AddPauseOption(ToolStripMenuItem parent, string label, PauseMode mode)
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem(label);
+            item.Checked = (this.settings.PauseBehavior == mode);
+            item.Click += delegate
+            {
+                this.settings.PauseBehavior = mode;
+                for (int i = 0; i < parent.DropDownItems.Count; i++)
+                {
+                    ToolStripMenuItem sibling = parent.DropDownItems[i] as ToolStripMenuItem;
+                    if (sibling != null) sibling.Checked = false;
+                }
+                item.Checked = true;
+                this.settings.Save();
+                SyncVisibilityTimer();
+                UpdatePauseState();
+            };
+            parent.DropDownItems.Add(item);
         }
 
         private void AddStyleOption(ToolStripMenuItem parent, string label, DisplayStyle style)

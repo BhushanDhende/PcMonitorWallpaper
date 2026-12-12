@@ -21,6 +21,20 @@ namespace PcMonitorWallpaper
         internal const uint SWP_NOMOVE = 0x0002;
         internal const uint SWP_NOACTIVATE = 0x0010;
         internal static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+        internal const int SW_HIDE = 0;
+        internal const int SW_SHOWNA = 8;
+        internal const int DWMWA_CLOAKED = 14;
+
+        internal delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         internal const int ULW_ALPHA = 0x00000002;
         internal const byte AC_SRC_OVER = 0x00;
@@ -164,6 +178,33 @@ namespace PcMonitorWallpaper
 
         [DllImport("user32.dll", SetLastError = true)]
         internal static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll")]
+        internal static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        internal static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        internal static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        internal static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        internal static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        internal static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        internal static extern int GetWindowTextLength(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        internal static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("dwmapi.dll")]
+        internal static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
         private class MEMORYSTATUSEX
@@ -815,6 +856,149 @@ namespace PcMonitorWallpaper
                 end++;
             }
             return Encoding.Default.GetString(this.nameBuf, 0, end);
+        }
+    }
+
+    /// <summary>
+    /// Detects open, non-minimized user application windows so the overlay can auto-pause when the desktop is covered.
+    /// </summary>
+    internal sealed class DesktopVisibilityDetector
+    {
+        private readonly StringBuilder classBuf = new StringBuilder(128);
+        private readonly Win32Native.EnumWindowsProc enumProc;
+
+        private IntPtr selfHwnd;
+        private int monLeft;
+        private int monTop;
+        private int monRight;
+        private int monBottom;
+        private bool fullscreenOnly;
+        private bool foundBlockingWindow;
+        private IntPtr blockingHwnd;
+
+        public DesktopVisibilityDetector()
+        {
+            this.enumProc = new Win32Native.EnumWindowsProc(OnEnumWindow);
+        }
+
+        public bool HasBlockingWindow(IntPtr selfHandle, int left, int top, int width, int height, bool checkFullscreenOnly, out string blockingTitle)
+        {
+            this.selfHwnd = selfHandle;
+            this.monLeft = left;
+            this.monTop = top;
+            this.monRight = left + width;
+            this.monBottom = top + height;
+            this.fullscreenOnly = checkFullscreenOnly;
+            this.foundBlockingWindow = false;
+            this.blockingHwnd = IntPtr.Zero;
+
+            Win32Native.EnumWindows(this.enumProc, IntPtr.Zero);
+
+            blockingTitle = string.Empty;
+            if (this.foundBlockingWindow && this.blockingHwnd != IntPtr.Zero)
+            {
+                StringBuilder titleBuf = new StringBuilder(128);
+                Win32Native.GetWindowText(this.blockingHwnd, titleBuf, titleBuf.Capacity);
+                blockingTitle = titleBuf.ToString();
+            }
+            return this.foundBlockingWindow;
+        }
+
+        public bool HasBlockingWindowFast(IntPtr selfHandle, int left, int top, int width, int height, bool checkFullscreenOnly)
+        {
+            this.selfHwnd = selfHandle;
+            this.monLeft = left;
+            this.monTop = top;
+            this.monRight = left + width;
+            this.monBottom = top + height;
+            this.fullscreenOnly = checkFullscreenOnly;
+            this.foundBlockingWindow = false;
+            this.blockingHwnd = IntPtr.Zero;
+
+            Win32Native.EnumWindows(this.enumProc, IntPtr.Zero);
+            return this.foundBlockingWindow;
+        }
+
+        private bool OnEnumWindow(IntPtr hwnd, IntPtr lParam)
+        {
+            if (hwnd == this.selfHwnd)
+            {
+                return true;
+            }
+            if (!Win32Native.IsWindowVisible(hwnd) || Win32Native.IsIconic(hwnd))
+            {
+                return true;
+            }
+
+            long exStyle = Win32Native.GetWindowLongPtr(hwnd, Win32Native.GWL_EXSTYLE).ToInt64();
+            if ((exStyle & Win32Native.WS_EX_TOOLWINDOW) != 0 || (exStyle & Win32Native.WS_EX_NOACTIVATE) != 0)
+            {
+                return true;
+            }
+
+            int cloaked;
+            if (Win32Native.DwmGetWindowAttribute(hwnd, Win32Native.DWMWA_CLOAKED, out cloaked, 4) == 0 && cloaked != 0)
+            {
+                return true;
+            }
+
+            if (Win32Native.GetWindowTextLength(hwnd) == 0)
+            {
+                return true;
+            }
+
+            this.classBuf.Length = 0;
+            Win32Native.GetClassName(hwnd, this.classBuf, this.classBuf.Capacity);
+            string cls = this.classBuf.ToString();
+            if (cls == "Progman" ||
+                cls == "WorkerW" ||
+                cls == "Shell_TrayWnd" ||
+                cls == "Shell_SecondaryTrayWnd" ||
+                cls == "Windows.UI.Core.CoreWindow" ||
+                cls == "DummyDWMListenerWindow" ||
+                cls == "EdgeUiInputTopWndClass" ||
+                cls == "EdgeUiInputWndClass")
+            {
+                return true;
+            }
+
+            Win32Native.RECT rect;
+            if (!Win32Native.GetWindowRect(hwnd, out rect))
+            {
+                return true;
+            }
+
+            int w = rect.Right - rect.Left;
+            int h = rect.Bottom - rect.Top;
+            if (w < 100 || h < 100)
+            {
+                return true;
+            }
+
+            // Must intersect target monitor
+            if (rect.Right <= this.monLeft || rect.Left >= this.monRight ||
+                rect.Bottom <= this.monTop || rect.Top >= this.monBottom)
+            {
+                return true;
+            }
+
+            if (this.fullscreenOnly)
+            {
+                int monW = this.monRight - this.monLeft;
+                int monH = this.monBottom - this.monTop;
+                bool coversScreen = rect.Left <= this.monLeft + 10 &&
+                                    rect.Top <= this.monTop + 10 &&
+                                    rect.Right >= this.monRight - 10 &&
+                                    rect.Bottom >= this.monBottom - 50;
+                if (!coversScreen || w < monW - 30 || h < monH - 70)
+                {
+                    return true;
+                }
+            }
+
+            this.foundBlockingWindow = true;
+            this.blockingHwnd = hwnd;
+            return false; // Stop enumerating immediately on first match
         }
     }
 }

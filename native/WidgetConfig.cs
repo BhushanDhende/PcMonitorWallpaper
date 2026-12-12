@@ -14,6 +14,13 @@ namespace PcMonitorWallpaper
         BlackPill = 2
     }
 
+    internal enum PauseMode
+    {
+        PauseAnyWindow = 0,
+        PauseFullscreen = 1,
+        AlwaysActive = 2
+    }
+
     internal sealed class MetricGaugeConfig
     {
         public string Id;
@@ -45,6 +52,7 @@ namespace PcMonitorWallpaper
     internal sealed class AppSettings
     {
         public DisplayStyle Style;
+        public PauseMode PauseBehavior;
         public int RefreshIntervalMs;
         public bool AnimateRings;
         public bool ShowStatusBar;
@@ -62,6 +70,7 @@ namespace PcMonitorWallpaper
         public AppSettings()
         {
             this.Style = DisplayStyle.Round;
+            this.PauseBehavior = PauseMode.PauseAnyWindow;
             this.RefreshIntervalMs = 500;
             this.AnimateRings = true;
             this.ShowStatusBar = true;
@@ -140,6 +149,14 @@ namespace PcMonitorWallpaper
                         if (TryParseDisplayStyle(val, out parsedStyle))
                         {
                             settings.Style = parsedStyle;
+                        }
+                    }
+                    else if (key == "PauseMode")
+                    {
+                        PauseMode parsedPause;
+                        if (TryParsePauseMode(val, out parsedPause))
+                        {
+                            settings.PauseBehavior = parsedPause;
                         }
                     }
                     else if (key == "RefreshIntervalMs")
@@ -276,6 +293,7 @@ namespace PcMonitorWallpaper
                 List<string> lines = new List<string>();
                 lines.Add("# Wallpaper Engine PC Monitoring Settings");
                 lines.Add("DisplayStyle=" + this.Style.ToString());
+                lines.Add("PauseMode=" + this.PauseBehavior.ToString());
                 lines.Add("RefreshIntervalMs=" + this.RefreshIntervalMs.ToString(CultureInfo.InvariantCulture));
                 lines.Add("AnimateRings=" + this.AnimateRings.ToString());
                 lines.Add("ShowStatusBar=" + this.ShowStatusBar.ToString());
@@ -403,6 +421,27 @@ namespace PcMonitorWallpaper
             if (string.Equals(val, "BlackPill", StringComparison.OrdinalIgnoreCase))
             {
                 style = DisplayStyle.BlackPill;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryParsePauseMode(string val, out PauseMode mode)
+        {
+            mode = PauseMode.PauseAnyWindow;
+            if (string.Equals(val, "PauseAnyWindow", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = PauseMode.PauseAnyWindow;
+                return true;
+            }
+            if (string.Equals(val, "PauseFullscreen", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = PauseMode.PauseFullscreen;
+                return true;
+            }
+            if (string.Equals(val, "AlwaysActive", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = PauseMode.AlwaysActive;
                 return true;
             }
             return false;
