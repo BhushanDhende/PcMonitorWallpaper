@@ -42,6 +42,7 @@ namespace PcMonitorWallpaper
     internal sealed class WallpaperForm : Form
     {
         private const string StartupRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string StartupApprovedRunKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         private const string StartupAppName = "PcMonitorWallpaper";
         private const int MaxHistorySamples = 28;
         private const int LineWidgetHeight = 44;
@@ -146,6 +147,7 @@ namespace PcMonitorWallpaper
             this.Text = "PC Monitor Wallpaper";
 
             RebuildBackgroundCache();
+            RepairStaleStartupPath();
             BuildMenusAndTray();
 
             this.telemetryTimer = new Timer();
@@ -2063,14 +2065,58 @@ namespace PcMonitorWallpaper
             }
         }
 
+        private static void RepairStaleStartupPath()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(StartupRunKey, true))
+                {
+                    if (key == null) return;
+                    string existing = key.GetValue(StartupAppName) as string;
+                    if (string.IsNullOrEmpty(existing)) return;
+
+                    string expected = "\"" + Application.ExecutablePath + "\"";
+                    if (!string.Equals(existing.Trim(), expected, StringComparison.OrdinalIgnoreCase))
+                    {
+                        key.SetValue(StartupAppName, expected);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Ignore registry errors
+            }
+        }
+
         private static bool IsStartupEnabled()
         {
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(StartupRunKey, false))
                 {
-                    return key != null && key.GetValue(StartupAppName) != null;
+                    if (key == null) return false;
+                    string val = key.GetValue(StartupAppName) as string;
+                    if (string.IsNullOrEmpty(val)) return false;
+
+                    string clean = val.Trim().Trim('"');
+                    if (!string.Equals(clean, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
                 }
+
+                using (RegistryKey approved = Registry.CurrentUser.OpenSubKey(StartupApprovedRunKey, false))
+                {
+                    if (approved != null)
+                    {
+                        byte[] data = approved.GetValue(StartupAppName) as byte[];
+                        if (data != null && data.Length > 0 && (data[0] & 1) != 0)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return true;
             }
             catch (Exception)
             {
@@ -2092,6 +2138,17 @@ namespace PcMonitorWallpaper
                     else
                     {
                         key.DeleteValue(StartupAppName, false);
+                    }
+                }
+
+                if (enable)
+                {
+                    using (RegistryKey approved = Registry.CurrentUser.OpenSubKey(StartupApprovedRunKey, true))
+                    {
+                        if (approved != null)
+                        {
+                            approved.DeleteValue(StartupAppName, false);
+                        }
                     }
                 }
             }
